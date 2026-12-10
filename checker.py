@@ -1,10 +1,12 @@
 """Check answer claims against standalone policy statements."""
 
+import argparse
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from io import StringIO
 from itertools import groupby
+from pathlib import Path
 from typing import Literal
 
 
@@ -81,3 +83,34 @@ def check(reference: str, answer: str) -> list[ClaimVerdict]:
                 )
             )
     return verdicts
+
+
+def _read_utf8(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path} must contain valid UTF-8 text.") from error
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path, help="UTF-8 policy file")
+    parser.add_argument("answer", type=Path, help="UTF-8 answer file")
+    args = parser.parse_args()
+    try:
+        verdicts = check(_read_utf8(args.reference), _read_utf8(args.answer))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+    for verdict in verdicts:
+        if verdict.status == "supported":
+            print(f"SUPPORTED: {verdict.claim}")
+            print(f"  Policy line {verdict.line}: {verdict.evidence}")
+        else:
+            print(f"NOT SUPPORTED: {verdict.claim}")
+            print(f"  {verdict.reason}.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
