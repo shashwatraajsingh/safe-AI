@@ -89,6 +89,65 @@ class CheckerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check(reference, answer)
 
+    def test_return_window_paraphrases(self):
+        rule = "Only unopened items can be returned within {days} days."
+        correct = "You have 30 days to return an unopened item."
+        changed_condition = "You have 30 days to return an opened item."
+        changed_deadline = "You have 60 days to return an unopened item."
+        fourteen_days = "You have 14 days to return an unopened item."
+        cases = [
+            (30, correct, None),
+            (30, changed_condition, "Policy line 3 applies to unopened items. The claim says opened"),
+            (30, changed_deadline, "Policy line 3 allows 30 days. The claim says 60 days"),
+            (
+                30,
+                "You have 30 days to return an item.",
+                "Policy line 3 requires unopened items. The claim omits that eligibility condition",
+            ),
+            (
+                30,
+                "You have 30 weeks to return an unopened item.",
+                "Policy line 3 allows 30 days. The claim says 30 weeks",
+            ),
+            (30, fourteen_days, "Policy line 3 allows 30 days. The claim says 14 days"),
+            (14, fourteen_days, None),
+            (14, correct, "Policy line 3 allows 14 days. The claim says 30 days"),
+        ]
+        for days, answer, rejection in cases:
+            with self.subTest(policy_days=days, answer=answer):
+                policy_quote = rule.format(days=days)
+                verdict, = check(f"{SHIPPING_RULE}\n\n{policy_quote}", answer)
+                self.assertEqual(verdict.claim, answer)
+                if rejection is None:
+                    self.assertEqual(verdict.status, "supported")
+                    self.assertEqual(verdict.evidence, policy_quote)
+                    self.assertEqual(verdict.line, 3)
+                else:
+                    self.assertEqual(verdict.status, "not_supported")
+                    self.assertIsNone(verdict.evidence)
+                    self.assertIsNone(verdict.line)
+                    self.assertEqual(verdict.reason, rejection)
+
+        policy = (EXAMPLES / "return-policy.txt").read_text(encoding="utf-8")
+        pair = (EXAMPLES / "return-pair.txt").read_text(encoding="utf-8")
+        with self.subTest(case="paired demo"):
+            self.assertEqual(
+                [(v.claim, v.status) for v in check(policy, pair)],
+                [(correct, "supported"), (changed_condition, "not_supported")],
+            )
+
+        for reference, answer in (
+            (policy + "\n" + rule.format(days=14), correct),
+            (policy + "\nUnopened items cannot be returned.", correct),
+            (policy.strip() + " Final-sale items are excluded.", correct),
+            (policy, "You do not have 30 days to return an unopened item."),
+        ):
+            with self.subTest(reference=reference, answer=answer):
+                verdict, = check(reference, answer)
+                self.assertEqual(verdict.status, "not_supported")
+                self.assertIsNone(verdict.evidence)
+                self.assertIsNone(verdict.line)
+
     def test_cli(self):
         command = [sys.executable, str(ROOT / "checker.py")]
         policy = EXAMPLES / "policy.txt"
